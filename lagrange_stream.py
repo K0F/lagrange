@@ -307,14 +307,19 @@ def sig_handler(signum, frame):
     sys.exit(0)
 
 def sync_to_boxc_worker():
+    import shutil
+    target_local = "/var/www/html/lagrange/live_trail.json"
     while running:
         time.sleep(1.2)
         if os.path.exists(TRAIL_FILE):
             try:
-                subprocess.run(
-                    ["scp", "-q", "-o", "ConnectTimeout=2", TRAIL_FILE, "boxC:/var/www/html/lagrange/live_trail.json"],
-                    timeout=2.5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                )
+                if os.path.isdir("/var/www/html/lagrange"):
+                    shutil.copyfile(TRAIL_FILE, target_local)
+                else:
+                    subprocess.run(
+                        ["scp", "-q", "-o", "ConnectTimeout=2", TRAIL_FILE, "boxC:/var/www/html/lagrange/live_trail.json"],
+                        timeout=2.5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                    )
             except Exception:
                 pass
 
