@@ -309,6 +309,15 @@ def sig_handler(signum, frame):
 def sync_to_boxc_worker():
     import shutil
     target_local = "/var/www/html/lagrange/live_trail.json"
+    # Jedno SSH spojeni (ControlMaster) misto noveho loginu kazdych ~1.5 s.
+    # Bez multiplexu boxC logoval "Accepted publickey" nonstop a kazdy prenos
+    # platil novy RSA handshake.
+    ssh_opts = [
+        "-o", "ConnectTimeout=2",
+        "-o", "ControlMaster=auto",
+        "-o", f"ControlPath=/run/user/{os.getuid()}/ssh-lagrange.sock",
+        "-o", "ControlPersist=120",
+    ]
     while running:
         time.sleep(1.2)
         if os.path.exists(TRAIL_FILE):
@@ -316,10 +325,15 @@ def sync_to_boxc_worker():
                 if os.path.isdir("/var/www/html/lagrange"):
                     shutil.copyfile(TRAIL_FILE, target_local)
                 else:
-                    subprocess.run(
-                        ["scp", "-q", "-o", "ConnectTimeout=2", TRAIL_FILE, "boxC:/var/www/html/lagrange/live_trail.json"],
-                        timeout=2.5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                    )
+                    # scp si vynucuje -o ControlMaster=no, proto rovnou ssh + cat:
+                    # prenos jde pres multiplexovany kanal mastera.
+                    with open(TRAIL_FILE, "rb") as f:
+                        subprocess.run(
+                            ["ssh", "-o", "BatchMode=yes", *ssh_opts, "boxC",
+                             "cat > /var/www/html/lagrange/live_trail.json"],
+                            stdin=f, timeout=2.5,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                        )
             except Exception:
                 pass
 
