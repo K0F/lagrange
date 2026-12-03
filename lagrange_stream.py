@@ -137,18 +137,22 @@ def harvest_grid():
     return {"freq_hz": 50.0, "drift_mhz": 0.0}
 
 def harvest_weather():
-    if os.path.exists(WEATHER_CACHE):
-        try:
-            with open(WEATHER_CACHE, "r") as f:
-                d = json.load(f)
-                return {
-                    "temp_c": float(d.get("temp_c", 9.5)),
-                    "rh_pct": float(d.get("rh_pct", 75.0)),
-                    "wind_kmh": float(d.get("wind_kmh", 14.8))
-                }
-        except Exception:
-            pass
-    return {"temp_c": 9.5, "rh_pct": 75.0, "wind_kmh": 14.8}
+    for path in ("/mnt/data/drkota_weather.json", WEATHER_CACHE):
+        if os.path.exists(path):
+            try:
+                with open(path, "r") as f:
+                    d = json.load(f)
+                    wind = float(d.get("wind_kmh", 14.8))
+                    return {
+                        "temp_c": float(d.get("temp_c", 9.5)),
+                        "rh_pct": float(d.get("rh_pct", 75.0)),
+                        "wind_kmh": wind,
+                        "wind_dir_deg": float(d.get("wind_dir_deg", 180.0)),
+                        "wind_gusts_kmh": float(d.get("wind_gusts_kmh", wind * 1.4))
+                    }
+            except Exception:
+                pass
+    return {"temp_c": 9.5, "rh_pct": 75.0, "wind_kmh": 14.8, "wind_dir_deg": 180.0, "wind_gusts_kmh": 18.0}
 
 def load_config():
     default_cfg = {

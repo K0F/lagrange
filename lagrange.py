@@ -31,10 +31,12 @@ GRID_NETZFREQUENZ_URL = "https://netzfrequenz.info/json/act.json"
 
 WEATHER_CACHE_PATH = "/dev/shm/drkota_weather.json"
 WEATHER_CACHE_BACKUP = "/tmp/drkota_weather.json"
+WEATHER_SHARED_PATH = "/mnt/data/drkota_weather.json"
+WEATHER_STATION_LOG = "/home/kof/src/observator/data/weather_graph.json"
 OPEN_METEO_URL = (
     "https://api.open-meteo.com/v1/forecast?"
     "latitude=50.0875&longitude=14.4214&current="
-    "temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m"
+    "temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m"
     "&timezone=Europe%2FPrague"
 )
 
@@ -138,8 +140,40 @@ def harvest_grid():
         "source": "nominal_fallback"
     }
 
+def _atomic_write_json(path, payload):
+    """Writes JSON payload atomically via temp file + replace."""
+    tmp_path = f"{path}.tmp.{os.getpid()}"
+    with open(tmp_path, "w") as f:
+        json.dump(payload, f, indent=2)
+    os.replace(tmp_path, path)
+
+def _read_station_wind():
+    """Reads latest physical RTL-SDR station wind entry from weather_graph.json if present."""
+    if not os.path.exists(WEATHER_STATION_LOG) or os.path.getsize(WEATHER_STATION_LOG) == 0:
+        return None
+    try:
+        with open(WEATHER_STATION_LOG, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            chunk_size = min(size, 8192)
+            f.seek(-chunk_size, os.SEEK_END)
+            lines = f.read(chunk_size).decode(errors="ignore").splitlines()
+        for line in reversed(lines):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except Exception:
+                continue
+            if d.get("source") == "station" and d.get("wind_avg_m_s") is not None and d.get("wind_dir_deg") is not None:
+                return (float(d["wind_avg_m_s"]) * 3.6, float(d["wind_dir_deg"]))
+    except Exception:
+        pass
+    return None
+
 def harvest_weather():
-    """Harvests Prague weather telemetry from Open-Meteo with local shm cache fallback."""
+    """Harvests Prague weather telemetry from Open-Meteo (+ boxC station wind if present) with local shm/NFS cache."""
     cached = None
     cache_file = WEATHER_CACHE_PATH if os.path.exists(os.path.dirname(WEATHER_CACHE_PATH)) else WEATHER_CACHE_BACKUP
     if os.path.exists(cache_file):
@@ -158,31 +192,48 @@ def harvest_weather():
             rh = float(cur.get("relative_humidity_2m", 75))
             press = float(cur.get("surface_pressure", 975.0))
             wind = float(cur.get("wind_speed_10m", 15.0))
+            wind_dir = float(cur.get("wind_direction_10m", 180.0))
+            wind_gusts = float(cur.get("wind_gusts_10m", wind * 1.4))
+            source = "Open-Meteo Prague (live)"
+            station = _read_station_wind()
+            if station is not None:
+                wind, wind_dir = station
+                source = "boxC RTL-SDR + Open-Meteo"
             res = {
+                "timestamp": round(time.time(), 1),
                 "temp_c": round(temp, 1),
                 "rh_pct": int(rh),
                 "pressure_hpa": round(press, 1),
                 "wind_kmh": round(wind, 1),
-                "source": "Open-Meteo Prague (live)"
+                "wind_dir_deg": round(wind_dir, 1),
+                "wind_gusts_kmh": round(wind_gusts, 1),
+                "source": source
             }
-            try:
-                with open(cache_file, "w") as f:
-                    json.dump(res, f, indent=2)
-            except Exception:
-                pass
+            for target in (cache_file, WEATHER_SHARED_PATH):
+                try:
+                    if os.path.exists(os.path.dirname(target)):
+                        _atomic_write_json(target, res)
+                except Exception:
+                    pass
             return res
     except Exception:
         pass
 
     if cached and "temp_c" in cached:
+        cached.setdefault("wind_dir_deg", 180.0)
+        cached.setdefault("wind_gusts_kmh", round(float(cached.get("wind_kmh", 14.8)) * 1.4, 1))
+        cached.setdefault("timestamp", round(time.time(), 1))
         cached["source"] = "Open-Meteo (cached fallback)"
         return cached
 
     return {
+        "timestamp": round(time.time(), 1),
         "temp_c": 9.5,
         "rh_pct": 75,
         "pressure_hpa": 975.2,
         "wind_kmh": 14.8,
+        "wind_dir_deg": 180.0,
+        "wind_gusts_kmh": 18.0,
         "source": "nominal_prague"
     }
 
